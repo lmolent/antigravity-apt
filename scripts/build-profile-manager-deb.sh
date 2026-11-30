@@ -23,7 +23,7 @@ cp assets/antigravity.png "$PKG/usr/share/icons/hicolor/192x192/apps/antigravity
 cat > "$PKG/usr/share/applications/antigravity-profile-manager.desktop" <<'EOF'
 [Desktop Entry]
 Name=Antigravity Profile Manager
-Comment=Správa profilov a spúšťačov pre Google Antigravity
+Comment=Manage profiles and launchers for Google Antigravity
 Exec=/usr/bin/antigravity-profiles
 Icon=antigravity-profile-manager
 Type=Application

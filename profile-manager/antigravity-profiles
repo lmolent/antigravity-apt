@@ -100,7 +100,7 @@ write_desktop_file() {
   cat > "$desktop_file" <<EOF
 [Desktop Entry]
 Name=Antigravity (${name})
-Comment=Google Antigravity - Profil ${name}
+Comment=Google Antigravity - Profile ${name}
 GenericName=AI Development Platform
 Exec=${exec_cmd}
 Icon=${icon_path}
@@ -120,32 +120,32 @@ EOF
 
 create_profile() {
   local form_out
-  form_out=$(zenity --forms --title="$TITLE — Nový profil" \
-    --text="Vytvorenie nového Antigravity profilu a desktop spúšťača" \
-    --add-entry="Názov profilu (napr. Work, OSK, Personal):" \
-    --add-entry="Krátky text na ikonu (1–3 znaky, voliteľné):" \
-    --add-combo="Typ izolácie:" \
-    --combo-values="Štandardná (--user-data-dir)|Úplná izolácia (samostatný HOME aj ~/.gemini)" \
-    --width=460) || return 0
+  form_out=$(zenity --forms --title="$TITLE — New Profile" \
+    --text="Create a new Antigravity profile and desktop launcher" \
+    --add-entry="Profile name (e.g. Work, OSK, Personal):" \
+    --add-entry="Short badge text (1-3 chars, optional):" \
+    --add-combo="Isolation mode:" \
+    --combo-values="Standard (--user-data-dir)|Full isolation (separate HOME, D-Bus & ~/.gemini)" \
+    --width=480) || return 0
 
   local name badge_text isolation_label
   IFS='|' read -r name badge_text isolation_label <<< "$form_out"
 
   name=$(echo "$name" | xargs)
   if [[ -z "$name" ]]; then
-    zenity --error --title="$TITLE" --text="Názov profilu nemôže byť prázdny."
+    zenity --error --title="$TITLE" --text="Profile name cannot be empty."
     return 0
   fi
 
   local slug
   slug=$(slugify "$name")
   if [[ -z "$slug" ]]; then
-    zenity --error --title="$TITLE" --text="Neplatný názov profilu."
+    zenity --error --title="$TITLE" --text="Invalid profile name."
     return 0
   fi
 
   if [[ -d "$PROFILES_DIR/$slug" ]]; then
-    zenity --error --title="$TITLE" --text="Profil '$slug' už existuje."
+    zenity --error --title="$TITLE" --text="Profile '$slug' already exists."
     return 0
   fi
 
@@ -156,28 +156,28 @@ create_profile() {
   fi
 
   local color_choice
-  color_choice=$(zenity --list --title="$TITLE — Farba ikony" \
-    --text="Vyber farbu odznaku na ikone pre profil '$name':" \
+  color_choice=$(zenity --list --title="$TITLE — Badge Color" \
+    --text="Choose an icon badge color for profile '$name':" \
     --radiolist \
-    --column="Vyber" --column="Farba" --column="Hex" \
-    TRUE  "Modrá"     "#2563EB" \
-    FALSE "Zelená"    "#16A34A" \
-    FALSE "Červená"   "#DC2626" \
-    FALSE "Oranžová"  "#EA580C" \
-    FALSE "Fialová"   "#9333EA" \
-    FALSE "Tyrkysová" "#0D9488" \
-    FALSE "Vlastná..." "CUSTOM" \
+    --column="Select" --column="Color" --column="Hex" \
+    TRUE  "Blue"   "#2563EB" \
+    FALSE "Green"  "#16A34A" \
+    FALSE "Red"    "#DC2626" \
+    FALSE "Orange" "#EA580C" \
+    FALSE "Purple" "#9333EA" \
+    FALSE "Teal"   "#0D9488" \
+    FALSE "Custom..." "CUSTOM" \
     --print-column=3 --hide-column=3 --width=360 --height=340) || return 0
 
   if [[ "$color_choice" == "CUSTOM" ]]; then
-    color_choice=$(zenity --color-selection --title="$TITLE — Vlastná farba" --color="#2563EB") || return 0
+    color_choice=$(zenity --color-selection --title="$TITLE — Custom Color" --color="#2563EB") || return 0
     if [[ "$color_choice" =~ rgb\(([0-9]+),([0-9]+),([0-9]+)\) ]]; then
       color_choice=$(printf "#%02x%02x%02x" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
     fi
   fi
 
   local mode="standard"
-  if [[ "$isolation_label" == Úplná* ]]; then
+  if [[ "$isolation_label" == Full* ]]; then
     mode="full"
   fi
 
@@ -198,8 +198,8 @@ ICON=$icon_path
 EOF
 
   zenity --info --title="$TITLE" \
-    --text="Profil '$name' bol vytvorený!\n\nLauncher: $APPS_DIR/antigravity-profile-${slug}.desktop\nIkona: $icon_path\n\nNájdeš ho priamo v GNOME menu ako 'Antigravity ($name)'." \
-    --width=460
+    --text="Profile '$name' has been created!\n\nLauncher: $APPS_DIR/antigravity-profile-${slug}.desktop\nIcon: $icon_path\n\nYou can launch it from your application menu as 'Antigravity ($name)'." \
+    --width=480
 }
 
 launch_profile() {
@@ -211,7 +211,7 @@ launch_profile() {
   local bin_path
   bin_path=$(get_antigravity_bin)
   if [[ -z "$bin_path" ]]; then
-    zenity --error --title="$TITLE" --text="Binárka Antigravity nebola nájdená."
+    zenity --error --title="$TITLE" --text="Antigravity binary not found."
     return 1
   fi
 
@@ -235,8 +235,8 @@ delete_profile() {
   [[ -f "$meta" ]] && name=$(grep '^NAME=' "$meta" | cut -d= -f2-)
 
   if zenity --question --title="$TITLE" \
-    --text="Naozaj chceš zmazať profil '$name' vrátane jeho dát a desktop spúšťača?" \
-    --width=400; then
+    --text="Are you sure you want to delete profile '$name', including its data and desktop launcher?" \
+    --width=420; then
     rm -rf "${PROFILES_DIR:?}/${slug:?}"
     rm -f "$APPS_DIR/antigravity-profile-${slug}.desktop"
     rm -f "$ICONS_DIR/antigravity-profile-${slug}.png"
@@ -253,15 +253,15 @@ while true; do
     unset NAME SLUG MODE COLOR BADGE
     # shellcheck disable=SC1090
     source "$meta"
-    mode_txt="Štandardná (--user-data-dir)"
-    [[ "${MODE:-standard}" == "full" ]] && mode_txt="Úplná (vlastný HOME)"
+    mode_txt="Standard (--user-data-dir)"
+    [[ "${MODE:-standard}" == "full" ]] && mode_txt="Full (isolated HOME & D-Bus)"
     rows+=("FALSE" "$SLUG" "$NAME" "$BADGE ($COLOR)" "$mode_txt")
   done
 
   if [[ ${#rows[@]} -eq 0 ]]; then
     if zenity --question --title="$TITLE" \
-      --text="Zatiaľ nemáš vytvorený žiadny profil.\n\nChceš vytvoriť prvý profil?" \
-      --ok-label="Vytvoriť profil" --cancel-label="Zavrieť" --width=400; then
+      --text="No profiles created yet.\n\nWould you like to create your first profile?" \
+      --ok-label="Create Profile" --cancel-label="Close" --width=400; then
       create_profile
       continue
     else
@@ -272,24 +272,24 @@ while true; do
   rows[0]="TRUE"
 
   selected=$(zenity --list --title="$TITLE" \
-    --text="Vyber profil alebo vytvor nový:" \
+    --text="Select a profile or create a new one:" \
     --radiolist \
-    --column="Vyber" --column="ID" --column="Názov" --column="Odznak" --column="Izolácia" \
+    --column="Select" --column="ID" --column="Name" --column="Badge" --column="Isolation" \
     "${rows[@]}" \
     --print-column=2 --hide-column=2 \
-    --ok-label="Spustiť profil" \
-    --cancel-label="Zavrieť" \
-    --extra-button="Nový profil" \
-    --extra-button="Zmazať profil" \
-    --width=620 --height=360) || rc=$?
+    --ok-label="Launch Profile" \
+    --cancel-label="Close" \
+    --extra-button="New Profile" \
+    --extra-button="Delete Profile" \
+    --width=640 --height=360) || rc=$?
   rc=${rc:-0}
 
-  if [[ "$selected" == "Nový profil" ]]; then
+  if [[ "$selected" == "New Profile" ]]; then
     create_profile
-  elif [[ "$selected" == "Zmazať profil" ]]; then
-    del_slug=$(zenity --list --title="$TITLE — Zmazať profil" \
-      --text="Vyber profil na zmazanie:" \
-      --column="ID" --column="Názov" \
+  elif [[ "$selected" == "Delete Profile" ]]; then
+    del_slug=$(zenity --list --title="$TITLE — Delete Profile" \
+      --text="Select a profile to delete:" \
+      --column="ID" --column="Name" \
       $(for m in "$PROFILES_DIR"/*/profile.meta; do
           [[ -f "$m" ]] || continue
           s=$(grep '^SLUG=' "$m" | cut -d= -f2-)
