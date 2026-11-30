@@ -1,0 +1,4 @@
+Types: deb
+URIs: https://github.com/lmolent/antigravity-apt/releases/download/apt-repo/
+Suites: ./
+Signed-By: /etc/apt/keyrings/antigravity.gpg

@@ -1,0 +1,70 @@
+name: Update Antigravity APT Repository
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force rebuild even if latest version is already published'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils gnupg xz-utils
+
+      - name: Build .deb if upstream updated
+        id: build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force == true && '1' || '0' }}
+        run: |
+          chmod +x scripts/build-deb.sh
+          ./scripts/build-deb.sh repo
+
+      - name: Generate and sign APT metadata
+        if: steps.build.outputs.up_to_date != 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        run: |
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+          cp antigravity.gpg antigravity.sources repo/
+          cd repo
+          dpkg-scanpackages --multiversion . > Packages
+          gzip -k -f Packages
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="lmolent" \
+            -o APT::FTPArchive::Release::Label="Antigravity APT" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="antigravity" \
+            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            release . > Release
+          gpg --batch --yes --armor --detach-sign --default-key "$GPG_KEY_ID" -o Release.gpg Release
+          gpg --batch --yes --clearsign --default-key "$GPG_KEY_ID" -o InRelease Release
+
+      - name: Publish to GitHub Release (apt-repo)
+        if: steps.build.outputs.up_to_date != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEB_VERSION: ${{ steps.build.outputs.deb_version }}
+        run: |
+          gh release delete apt-repo -y || true
+          git push origin :refs/tags/apt-repo || true
+          gh release create apt-repo repo/* \
+            --title "Antigravity APT Repository (${DEB_VERSION})" \
+            --notes "Automated APT repository build for Google Antigravity \`${DEB_VERSION}\`."
