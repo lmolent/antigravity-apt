@@ -35,6 +35,12 @@ jobs:
           chmod +x scripts/build-deb.sh
           ./scripts/build-deb.sh repo
 
+      - name: Build profile manager .deb
+        if: steps.build.outputs.up_to_date != 'true'
+        run: |
+          chmod +x scripts/build-profile-manager-deb.sh
+          ./scripts/build-profile-manager-deb.sh repo
+
       - name: Generate and sign APT metadata
         if: steps.build.outputs.up_to_date != 'true'
         env:

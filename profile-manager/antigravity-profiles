@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROFILES_DIR="$HOME/.local/share/antigravity-profiles"
+APPS_DIR="$HOME/.local/share/applications"
+ICONS_DIR="$HOME/.local/share/icons/hicolor/192x192/apps"
+BASE_ICON="/usr/share/icons/hicolor/192x192/apps/antigravity.png"
+PKG_ICON="/usr/share/icons/hicolor/192x192/apps/antigravity-profile-manager.png"
+FALLBACK_ICON="$PROFILES_DIR/base.png"
+TITLE="Antigravity Profile Manager"
+
+mkdir -p "$PROFILES_DIR" "$APPS_DIR" "$ICONS_DIR"
+
+get_base_icon() {
+  if [[ -f "$BASE_ICON" ]]; then
+    echo "$BASE_ICON"
+  elif [[ -f "$PKG_ICON" ]]; then
+    echo "$PKG_ICON"
+  elif [[ -f "$FALLBACK_ICON" ]]; then
+    echo "$FALLBACK_ICON"
+  else
+    echo ""
+  fi
+}
+
+get_antigravity_bin() {
+  if [[ -x "/usr/bin/antigravity" ]]; then
+    echo "/usr/bin/antigravity"
+  elif [[ -x "/opt/antigravity/antigravity" ]]; then
+    echo "/opt/antigravity/antigravity"
+  elif [[ -x "$HOME/Downloads/Antigravity-x64/antigravity" ]]; then
+    echo "$HOME/Downloads/Antigravity-x64/antigravity"
+  else
+    command -v antigravity || true
+  fi
+}
+
+slugify() {
+  echo "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g'
+}
+
+generate_badge_icon() {
+  local out_icon="$1"
+  local color="$2"
+  local badge_text="$3"
+  local src_icon
+  src_icon=$(get_base_icon)
+
+  if [[ -z "$src_icon" ]]; then
+    return 0
+  fi
+
+  if command -v magick >/dev/null 2>&1; then
+    magick "$src_icon" -resize 192x192 \
+      \( -size 84x84 xc:none \
+         -fill "$color" -stroke white -strokewidth 4 \
+         -draw "circle 42,42 42,4" \
+         -fill white -stroke none -gravity center \
+         -font DejaVu-Sans-Bold -pointsize 32 \
+         -annotate +0+1 "$badge_text" \) \
+      -gravity SouthEast -geometry +6+6 -composite \
+      "$out_icon"
+  elif command -v convert >/dev/null 2>&1; then
+    convert "$src_icon" -resize 192x192 \
+      \( -size 84x84 xc:none \
+         -fill "$color" -stroke white -strokewidth 4 \
+         -draw "circle 42,42 42,4" \
+         -fill white -stroke none -gravity center \
+         -font DejaVu-Sans-Bold -pointsize 32 \
+         -annotate +0+1 "$badge_text" \) \
+      -gravity SouthEast -geometry +6+6 -composite \
+      "$out_icon"
+  else
+    cp "$src_icon" "$out_icon"
+  fi
+}
+
+write_desktop_file() {
+  local slug="$1"
+  local name="$2"
+  local mode="$3"
+  local icon_path="$4"
+  local bin_path
+  bin_path=$(get_antigravity_bin)
+  [[ -z "$bin_path" ]] && bin_path="/usr/bin/antigravity"
+
+  local profile_dir="$PROFILES_DIR/$slug"
+  local desktop_file="$APPS_DIR/antigravity-profile-${slug}.desktop"
+  local wm_class="antigravity-${slug}"
+  local exec_cmd
+
+  if [[ "$mode" == "full" ]]; then
+    mkdir -p "$profile_dir/home" "$profile_dir/user-data"
+    exec_cmd="dbus-run-session -- env HOME=\"$profile_dir/home\" ANTIGRAVITY_CREDENTIAL_SCOPE=\"profile-${slug}\" \"$bin_path\" --user-data-dir=\"$profile_dir/user-data\" --password-store=basic --class=\"$wm_class\" %U"
+  else
+    mkdir -p "$profile_dir/user-data"
+    exec_cmd="env ANTIGRAVITY_CREDENTIAL_SCOPE=\"profile-${slug}\" \"$bin_path\" --user-data-dir=\"$profile_dir/user-data\" --class=\"$wm_class\" %U"
+  fi
+
+  cat > "$desktop_file" <<EOF
+[Desktop Entry]
+Name=Antigravity (${name})
+Comment=Google Antigravity - Profil ${name}
+GenericName=AI Development Platform
+Exec=${exec_cmd}
+Icon=${icon_path}
+Type=Application
+StartupNotify=true
+StartupWMClass=${wm_class}
+Categories=Development;IDE;
+EOF
+
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q "$APPS_DIR" || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" || true
+  fi
+}
+
+create_profile() {
+  local form_out
+  form_out=$(zenity --forms --title="$TITLE — Nový profil" \
+    --text="Vytvorenie nového Antigravity profilu a desktop spúšťača" \
+    --add-entry="Názov profilu (napr. Work, OSK, Personal):" \
+    --add-entry="Krátky text na ikonu (1–3 znaky, voliteľné):" \
+    --add-combo="Typ izolácie:" \
+    --combo-values="Štandardná (--user-data-dir)|Úplná izolácia (samostatný HOME aj ~/.gemini)" \
+    --width=460) || return 0
+
+  local name badge_text isolation_label
+  IFS='|' read -r name badge_text isolation_label <<< "$form_out"
+
+  name=$(echo "$name" | xargs)
+  if [[ -z "$name" ]]; then
+    zenity --error --title="$TITLE" --text="Názov profilu nemôže byť prázdny."
+    return 0
+  fi
+
+  local slug
+  slug=$(slugify "$name")
+  if [[ -z "$slug" ]]; then
+    zenity --error --title="$TITLE" --text="Neplatný názov profilu."
+    return 0
+  fi
+
+  if [[ -d "$PROFILES_DIR/$slug" ]]; then
+    zenity --error --title="$TITLE" --text="Profil '$slug' už existuje."
+    return 0
+  fi
+
+  if [[ -z "$badge_text" ]]; then
+    badge_text=$(echo "${name:0:2}" | tr '[:lower:]' '[:upper:]')
+  else
+    badge_text="${badge_text:0:3}"
+  fi
+
+  local color_choice
+  color_choice=$(zenity --list --title="$TITLE — Farba ikony" \
+    --text="Vyber farbu odznaku na ikone pre profil '$name':" \
+    --radiolist \
+    --column="Vyber" --column="Farba" --column="Hex" \
+    TRUE  "Modrá"     "#2563EB" \
+    FALSE "Zelená"    "#16A34A" \
+    FALSE "Červená"   "#DC2626" \
+    FALSE "Oranžová"  "#EA580C" \
+    FALSE "Fialová"   "#9333EA" \
+    FALSE "Tyrkysová" "#0D9488" \
+    FALSE "Vlastná..." "CUSTOM" \
+    --print-column=3 --hide-column=3 --width=360 --height=340) || return 0
+
+  if [[ "$color_choice" == "CUSTOM" ]]; then
+    color_choice=$(zenity --color-selection --title="$TITLE — Vlastná farba" --color="#2563EB") || return 0
+    if [[ "$color_choice" =~ rgb\(([0-9]+),([0-9]+),([0-9]+)\) ]]; then
+      color_choice=$(printf "#%02x%02x%02x" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+    fi
+  fi
+
+  local mode="standard"
+  if [[ "$isolation_label" == Úplná* ]]; then
+    mode="full"
+  fi
+
+  local profile_dir="$PROFILES_DIR/$slug"
+  local icon_path="$ICONS_DIR/antigravity-profile-${slug}.png"
+  mkdir -p "$profile_dir"
+
+  generate_badge_icon "$icon_path" "$color_choice" "$badge_text"
+  write_desktop_file "$slug" "$name" "$mode" "$icon_path"
+
+  cat > "$profile_dir/profile.meta" <<EOF
+NAME=$name
+SLUG=$slug
+MODE=$mode
+COLOR=$color_choice
+BADGE=$badge_text
+ICON=$icon_path
+EOF
+
+  zenity --info --title="$TITLE" \
+    --text="Profil '$name' bol vytvorený!\n\nLauncher: $APPS_DIR/antigravity-profile-${slug}.desktop\nIkona: $icon_path\n\nNájdeš ho priamo v GNOME menu ako 'Antigravity ($name)'." \
+    --width=460
+}
+
+launch_profile() {
+  local slug="$1"
+  local meta="$PROFILES_DIR/$slug/profile.meta"
+  [[ ! -f "$meta" ]] && return 1
+  # shellcheck disable=SC1090
+  source "$meta"
+  local bin_path
+  bin_path=$(get_antigravity_bin)
+  if [[ -z "$bin_path" ]]; then
+    zenity --error --title="$TITLE" --text="Binárka Antigravity nebola nájdená."
+    return 1
+  fi
+
+  local wm_class="antigravity-${slug}"
+  if [[ "$MODE" == "full" ]]; then
+    nohup dbus-run-session -- env HOME="$PROFILES_DIR/$slug/home" ANTIGRAVITY_CREDENTIAL_SCOPE="profile-${slug}" "$bin_path" \
+      --user-data-dir="$PROFILES_DIR/$slug/user-data" \
+      --password-store=basic \
+      --class="$wm_class" >/dev/null 2>&1 &
+  else
+    nohup env ANTIGRAVITY_CREDENTIAL_SCOPE="profile-${slug}" "$bin_path" \
+      --user-data-dir="$PROFILES_DIR/$slug/user-data" \
+      --class="$wm_class" >/dev/null 2>&1 &
+  fi
+}
+
+delete_profile() {
+  local slug="$1"
+  local meta="$PROFILES_DIR/$slug/profile.meta"
+  local name="$slug"
+  [[ -f "$meta" ]] && name=$(grep '^NAME=' "$meta" | cut -d= -f2-)
+
+  if zenity --question --title="$TITLE" \
+    --text="Naozaj chceš zmazať profil '$name' vrátane jeho dát a desktop spúšťača?" \
+    --width=400; then
+    rm -rf "${PROFILES_DIR:?}/${slug:?}"
+    rm -f "$APPS_DIR/antigravity-profile-${slug}.desktop"
+    rm -f "$ICONS_DIR/antigravity-profile-${slug}.png"
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database -q "$APPS_DIR" || true
+    fi
+  fi
+}
+
+while true; do
+  rows=()
+  for meta in "$PROFILES_DIR"/*/profile.meta; do
+    [[ -f "$meta" ]] || continue
+    unset NAME SLUG MODE COLOR BADGE
+    # shellcheck disable=SC1090
+    source "$meta"
+    mode_txt="Štandardná (--user-data-dir)"
+    [[ "${MODE:-standard}" == "full" ]] && mode_txt="Úplná (vlastný HOME)"
+    rows+=("FALSE" "$SLUG" "$NAME" "$BADGE ($COLOR)" "$mode_txt")
+  done
+
+  if [[ ${#rows[@]} -eq 0 ]]; then
+    if zenity --question --title="$TITLE" \
+      --text="Zatiaľ nemáš vytvorený žiadny profil.\n\nChceš vytvoriť prvý profil?" \
+      --ok-label="Vytvoriť profil" --cancel-label="Zavrieť" --width=400; then
+      create_profile
+      continue
+    else
+      break
+    fi
+  fi
+
+  rows[0]="TRUE"
+
+  selected=$(zenity --list --title="$TITLE" \
+    --text="Vyber profil alebo vytvor nový:" \
+    --radiolist \
+    --column="Vyber" --column="ID" --column="Názov" --column="Odznak" --column="Izolácia" \
+    "${rows[@]}" \
+    --print-column=2 --hide-column=2 \
+    --ok-label="Spustiť profil" \
+    --cancel-label="Zavrieť" \
+    --extra-button="Nový profil" \
+    --extra-button="Zmazať profil" \
+    --width=620 --height=360) || rc=$?
+  rc=${rc:-0}
+
+  if [[ "$selected" == "Nový profil" ]]; then
+    create_profile
+  elif [[ "$selected" == "Zmazať profil" ]]; then
+    del_slug=$(zenity --list --title="$TITLE — Zmazať profil" \
+      --text="Vyber profil na zmazanie:" \
+      --column="ID" --column="Názov" \
+      $(for m in "$PROFILES_DIR"/*/profile.meta; do
+          [[ -f "$m" ]] || continue
+          s=$(grep '^SLUG=' "$m" | cut -d= -f2-)
+          n=$(grep '^NAME=' "$m" | cut -d= -f2-)
+          echo "$s" "$n"
+        done) \
+      --hide-column=1 --print-column=1 --width=360 --height=280) || true
+    [[ -n "${del_slug:-}" ]] && delete_profile "$del_slug"
+  elif [[ "$rc" -eq 0 && -n "$selected" ]]; then
+    launch_profile "$selected"
+    break
+  else
+    break
+  fi
+done
