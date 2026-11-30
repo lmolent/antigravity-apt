@@ -94,31 +94,18 @@ generate_badge_icon() {
 write_desktop_file() {
   local slug="$1"
   local name="$2"
-  local mode="$3"
-  local icon_path="$4"
-  local bin_path
-  bin_path=$(get_antigravity_bin)
-  [[ -z "$bin_path" ]] && bin_path="/usr/bin/antigravity"
-
-  local profile_dir="$PROFILES_DIR/$slug"
+  local icon_path="$3"
   local desktop_file="$APPS_DIR/antigravity-profile-${slug}.desktop"
   local wm_class="antigravity-${slug}"
-  local exec_cmd
-
-  if [[ "$mode" == "full" ]]; then
-    mkdir -p "$profile_dir/home" "$profile_dir/user-data"
-    exec_cmd="dbus-run-session -- env HOME=\"$profile_dir/home\" ANTIGRAVITY_CREDENTIAL_SCOPE=\"profile-${slug}\" \"$bin_path\" --user-data-dir=\"$profile_dir/user-data\" --password-store=basic --class=\"$wm_class\" %U"
-  else
-    mkdir -p "$profile_dir/user-data"
-    exec_cmd="env ANTIGRAVITY_CREDENTIAL_SCOPE=\"profile-${slug}\" \"$bin_path\" --user-data-dir=\"$profile_dir/user-data\" --class=\"$wm_class\" %U"
-  fi
+  local self_bin
+  self_bin=$(command -v antigravity-profiles || echo "$0")
 
   cat > "$desktop_file" <<EOF
 [Desktop Entry]
 Name=Antigravity (${name})
 Comment=Google Antigravity - Profile ${name}
 GenericName=AI Development Platform
-Exec=${exec_cmd}
+Exec="${self_bin}" --launch ${slug} %U
 Icon=${icon_path}
 Type=Application
 StartupNotify=true
@@ -134,15 +121,77 @@ EOF
   fi
 }
 
+manage_folders() {
+  local slug="$1"
+  local profile_dir="$PROFILES_DIR/$slug"
+  local mounts_file="$profile_dir/mounts.list"
+  touch "$mounts_file"
+  chmod 600 "$mounts_file"
+
+  while true; do
+    local rows=()
+    while IFS=':' read -r perm path; do
+      [[ -z "$path" ]] && continue
+      rows+=("FALSE" "${perm}:${path}" "$perm" "$path")
+    done < "$mounts_file"
+
+    local action
+    if [[ ${#rows[@]} -eq 0 ]]; then
+      if zenity --question --title="$TITLE — Sandbox Folders" \
+        --text="No host folders are shared with profile '$slug' yet.\n\nIt only sees its own isolated home directory.\nWould you like to add a folder?" \
+        --ok-label="Add Folder" --cancel-label="Done" --width=440; then
+        action="Add Folder"
+      else
+        break
+      fi
+    else
+      rows[0]="TRUE"
+      action=$(zenity --list --title="$TITLE — Sandbox Folders ($slug)" \
+        --text="Folders visible inside the sandbox (everything else in $HOME is hidden):" \
+        --radiolist \
+        --column="Select" --column="Entry" --column="Mode" --column="Path" \
+        "${rows[@]}" \
+        --print-column=2 --hide-column=2 \
+        --ok-label="Remove Selected" \
+        --cancel-label="Done" \
+        --extra-button="Add Folder" \
+        --width=620 --height=340) || break
+    fi
+
+    if [[ "$action" == "Add Folder" ]]; then
+      local dir
+      dir=$(zenity --file-selection --directory --title="Select folder to share with '$slug'") || continue
+      dir=$(printf '%s' "$dir" | tr -d '\r\n\000-\037')
+      [[ -z "$dir" ]] && continue
+      local perm_choice
+      perm_choice=$(zenity --list --title="Folder Access Mode" \
+        --text="Access mode for:\n$dir" \
+        --radiolist \
+        --column="Select" --column="Mode" --column="Description" \
+        TRUE  "rw" "Read & Write" \
+        FALSE "ro" "Read-Only" \
+        --print-column=2 --hide-column=2 --width=360 --height=220) || continue
+      grep -vxF "rw:${dir}" "$mounts_file" | grep -vxF "ro:${dir}" > "${mounts_file}.tmp" || true
+      echo "${perm_choice}:${dir}" >> "${mounts_file}.tmp"
+      mv "${mounts_file}.tmp" "$mounts_file"
+      chmod 600 "$mounts_file"
+    elif [[ -n "$action" ]]; then
+      grep -vxF "$action" "$mounts_file" > "${mounts_file}.tmp" || true
+      mv "${mounts_file}.tmp" "$mounts_file"
+      chmod 600 "$mounts_file"
+    fi
+  done
+}
+
 create_profile() {
   local form_out
   form_out=$(zenity --forms --title="$TITLE — New Profile" \
     --text="Create a new Antigravity profile and desktop launcher" \
-    --add-entry="Profile name (e.g. Work, OSK, Personal):" \
+    --add-entry="Profile name (e.g. Work, OSK, Sandbox):" \
     --add-entry="Short badge text (1-3 chars, optional):" \
     --add-combo="Isolation mode:" \
-    --combo-values="Standard (--user-data-dir)|Full isolation (separate HOME, D-Bus & ~/.gemini)" \
-    --width=480) || return 0
+    --combo-values="Sandbox (bwrap: hide HOME, allow selected folders)|Full isolation (separate HOME & D-Bus)|Standard (--user-data-dir)" \
+    --width=520) || return 0
 
   local name badge_text isolation_label
   IFS='|' read -r name badge_text isolation_label <<< "$form_out"
@@ -165,7 +214,6 @@ create_profile() {
     return 0
   fi
 
-  # Restrict badge_text to alphanumeric/_/- to prevent ImageMagick @file expansion
   badge_text=$(printf '%s' "$badge_text" | tr -cd 'A-Za-z0-9_-')
   if [[ -z "$badge_text" ]]; then
     badge_text=$(printf '%s' "${name:0:2}" | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9')
@@ -199,17 +247,18 @@ create_profile() {
   fi
 
   local mode="standard"
-  if [[ "$isolation_label" == Full* ]]; then
+  if [[ "$isolation_label" == Sandbox* ]]; then
+    mode="sandbox"
+  elif [[ "$isolation_label" == Full* ]]; then
     mode="full"
   fi
 
   local profile_dir="$PROFILES_DIR/$slug"
   local icon_path="$ICONS_DIR/antigravity-profile-${slug}.png"
-  mkdir -p "$profile_dir"
-  chmod 700 "$profile_dir"
+  mkdir -p "$profile_dir/home" "$profile_dir/user-data"
+  chmod 700 "$profile_dir" "$profile_dir/home" "$profile_dir/user-data"
 
   generate_badge_icon "$icon_path" "$color_choice" "$badge_text"
-  write_desktop_file "$slug" "$name" "$mode" "$icon_path"
 
   cat > "$profile_dir/profile.meta" <<EOF
 NAME=$name
@@ -220,16 +269,103 @@ BADGE=$badge_text
 ICON=$icon_path
 EOF
 
+  if [[ "$mode" == "sandbox" ]]; then
+    manage_folders "$slug"
+  fi
+
+  write_desktop_file "$slug" "$name" "$icon_path"
+
   zenity --info --title="$TITLE" \
-    --text="Profile '$name' has been created!\n\nLauncher: $APPS_DIR/antigravity-profile-${slug}.desktop\nIcon: $icon_path\n\nYou can launch it from your application menu as 'Antigravity ($name)'." \
+    --text="Profile '$name' ($mode) has been created!\n\nLauncher: $APPS_DIR/antigravity-profile-${slug}.desktop\nIcon: $icon_path\n\nYou can launch it from your application menu as 'Antigravity ($name)'." \
     --width=480
+}
+
+launch_sandboxed() {
+  local slug="$1"
+  shift
+  local bin_path="$1"
+  shift
+  local profile_dir="$PROFILES_DIR/$slug"
+  local wm_class="antigravity-${slug}"
+
+  mkdir -p "$profile_dir/home" "$profile_dir/user-data"
+  chmod 700 "$profile_dir" "$profile_dir/home" "$profile_dir/user-data"
+
+  local bwrap_args=(
+    --die-with-parent
+    --unshare-pid
+    --ro-bind /usr /usr
+    --ro-bind /etc /etc
+    --ro-bind-try /opt /opt
+    --dev /dev
+    --dev-bind-try /dev/dri /dev/dri
+    --proc /proc
+    --tmpfs /tmp
+    --tmpfs /run
+    --ro-bind-try /run/systemd/resolve /run/systemd/resolve
+    --tmpfs /home
+    --bind "$profile_dir/home" "$HOME"
+    --bind "$profile_dir/user-data" "$profile_dir/user-data"
+  )
+
+  # Handle usrmerge symlinks vs real directories
+  for d in bin lib lib64 sbin; do
+    if [[ -L "/$d" ]]; then
+      bwrap_args+=(--symlink "usr/$d" "/$d")
+    elif [[ -d "/$d" ]]; then
+      bwrap_args+=(--ro-bind "/$d" "/$d")
+    fi
+  done
+
+  # If binary lives outside /usr or /opt (e.g. ~/Downloads/Antigravity-x64), expose its dir read-only
+  local bin_dir
+  bin_dir=$(dirname "$(readlink -f "$bin_path")")
+  if [[ "$bin_dir" != /usr/* && "$bin_dir" != /opt/* ]]; then
+    bwrap_args+=(--ro-bind "$bin_dir" "$bin_dir")
+  fi
+
+  # Display sockets (Wayland / X11)
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    bwrap_args+=(--dir "$XDG_RUNTIME_DIR")
+    if [[ -n "${WAYLAND_DISPLAY:-}" && -e "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+      bwrap_args+=(--bind "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY")
+    fi
+  fi
+  if [[ -d /tmp/.X11-unix ]]; then
+    bwrap_args+=(--ro-bind /tmp/.X11-unix /tmp/.X11-unix)
+  fi
+  if [[ -n "${XAUTHORITY:-}" && -f "${XAUTHORITY:-}" ]]; then
+    bwrap_args+=(--ro-bind "$XAUTHORITY" "$XAUTHORITY")
+  fi
+
+  # User-selected folders
+  local mounts_file="$profile_dir/mounts.list"
+  if [[ -f "$mounts_file" ]]; then
+    while IFS=':' read -r perm path; do
+      [[ -z "$path" || ! -e "$path" ]] && continue
+      if [[ "$perm" == "ro" ]]; then
+        bwrap_args+=(--ro-bind "$path" "$path")
+      else
+        bwrap_args+=(--bind "$path" "$path")
+      fi
+    done < "$mounts_file"
+  fi
+
+  nohup bwrap "${bwrap_args[@]}" \
+    dbus-run-session -- "$bin_path" \
+      --user-data-dir="$profile_dir/user-data" \
+      --password-store=basic \
+      --no-sandbox \
+      --class="$wm_class" "$@" >/dev/null 2>&1 &
 }
 
 launch_profile() {
   local slug="$1"
+  shift
   local meta="$PROFILES_DIR/$slug/profile.meta"
   [[ ! -f "$meta" ]] && return 1
   read_meta "$meta"
+
   local bin_path
   bin_path=$(get_antigravity_bin)
   if [[ -z "$bin_path" ]]; then
@@ -238,15 +374,23 @@ launch_profile() {
   fi
 
   local wm_class="antigravity-${slug}"
-  if [[ "$MODE" == "full" ]]; then
-    nohup dbus-run-session -- env HOME="$PROFILES_DIR/$slug/home" ANTIGRAVITY_CREDENTIAL_SCOPE="profile-${slug}" "$bin_path" \
+  if [[ "$MODE" == "sandbox" ]]; then
+    if ! command -v bwrap >/dev/null 2>&1; then
+      zenity --error --title="$TITLE" --text="bubblewrap (bwrap) is not installed."
+      return 1
+    fi
+    launch_sandboxed "$slug" "$bin_path" "$@"
+  elif [[ "$MODE" == "full" ]]; then
+    mkdir -p "$PROFILES_DIR/$slug/home" "$PROFILES_DIR/$slug/user-data"
+    nohup dbus-run-session -- env HOME="$PROFILES_DIR/$slug/home" "$bin_path" \
       --user-data-dir="$PROFILES_DIR/$slug/user-data" \
       --password-store=basic \
-      --class="$wm_class" >/dev/null 2>&1 &
+      --class="$wm_class" "$@" >/dev/null 2>&1 &
   else
-    nohup env ANTIGRAVITY_CREDENTIAL_SCOPE="profile-${slug}" "$bin_path" \
+    mkdir -p "$PROFILES_DIR/$slug/user-data"
+    nohup "$bin_path" \
       --user-data-dir="$PROFILES_DIR/$slug/user-data" \
-      --class="$wm_class" >/dev/null 2>&1 &
+      --class="$wm_class" "$@" >/dev/null 2>&1 &
   fi
 }
 
@@ -254,7 +398,7 @@ delete_profile() {
   local slug="$1"
   local meta="$PROFILES_DIR/$slug/profile.meta"
   local name="$slug"
-  [[ -f "$meta" ]] && name=$(grep '^NAME=' "$meta" | cut -d= -f2-)
+  [[ -f "$meta" ]] && { read_meta "$meta"; name="$NAME"; }
 
   if zenity --question --title="$TITLE" \
     --text="Are you sure you want to delete profile '$name', including its data and desktop launcher?" \
@@ -268,13 +412,24 @@ delete_profile() {
   fi
 }
 
+# Direct CLI launch: antigravity-profiles --launch <slug> [args...]
+if [[ "${1:-}" == "--launch" && -n "${2:-}" ]]; then
+  slug="$2"
+  shift 2
+  launch_profile "$slug" "$@"
+  exit 0
+fi
+
 while true; do
   rows=()
   for meta in "$PROFILES_DIR"/*/profile.meta; do
     [[ -f "$meta" ]] || continue
     read_meta "$meta"
-    mode_txt="Standard (--user-data-dir)"
-    [[ "${MODE:-standard}" == "full" ]] && mode_txt="Full (isolated HOME & D-Bus)"
+    case "${MODE:-standard}" in
+      sandbox) mode_txt="Sandbox (bwrap + selected folders)" ;;
+      full)    mode_txt="Full (isolated HOME & D-Bus)" ;;
+      *)       mode_txt="Standard (--user-data-dir)" ;;
+    esac
     rows+=("FALSE" "$SLUG" "$NAME" "$BADGE ($COLOR)" "$mode_txt")
   done
 
@@ -300,12 +455,30 @@ while true; do
     --ok-label="Launch Profile" \
     --cancel-label="Close" \
     --extra-button="New Profile" \
+    --extra-button="Sandbox Folders" \
     --extra-button="Delete Profile" \
-    --width=640 --height=360) || rc=$?
+    --width=680 --height=360) || rc=$?
   rc=${rc:-0}
 
   if [[ "$selected" == "New Profile" ]]; then
     create_profile
+  elif [[ "$selected" == "Sandbox Folders" ]]; then
+    sb_rows=()
+    for m in "$PROFILES_DIR"/*/profile.meta; do
+      [[ -f "$m" ]] || continue
+      read_meta "$m"
+      [[ "$MODE" == "sandbox" ]] && sb_rows+=("$SLUG" "$NAME")
+    done
+    if [[ ${#sb_rows[@]} -eq 0 ]]; then
+      zenity --info --title="$TITLE" --text="No Sandbox (bwrap) profiles found."
+    else
+      sb_slug=$(zenity --list --title="$TITLE — Sandbox Folders" \
+        --text="Select a sandbox profile to edit allowed folders:" \
+        --column="ID" --column="Name" \
+        "${sb_rows[@]}" \
+        --hide-column=1 --print-column=1 --width=360 --height=280) || true
+      [[ -n "${sb_slug:-}" ]] && manage_folders "$sb_slug"
+    fi
   elif [[ "$selected" == "Delete Profile" ]]; then
     del_rows=()
     for m in "$PROFILES_DIR"/*/profile.meta; do

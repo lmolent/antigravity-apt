@@ -2,7 +2,7 @@
 set -euo pipefail
 
 OUT_DIR="${1:-repo}"
-VERSION="1.0.1"
+VERSION="1.1.0"
 DEB_NAME="antigravity-profile-manager_${VERSION}_all.deb"
 
 WORKDIR=$(mktemp -d)
@@ -42,7 +42,7 @@ Architecture: all
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: lmolent <lmolent@users.noreply.github.com>
 Homepage: https://github.com/lmolent/antigravity-apt
-Depends: zenity, imagemagick, dbus-daemon | dbus, desktop-file-utils
+Depends: zenity, imagemagick, dbus-daemon | dbus, desktop-file-utils, bubblewrap
 Recommends: antigravity
 Description: GNOME profile manager for Google Antigravity
  Zenity-based GUI to create, launch, and delete isolated Google Antigravity

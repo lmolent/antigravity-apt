@@ -6,7 +6,7 @@ GitHub Actions checks for new upstream releases daily at `https://antigravity.go
 ## Packages
 
 - **`antigravity`** (`amd64`) — Official Google Antigravity App packaged into `/opt/antigravity` with `/usr/bin/antigravity`, desktop entry, icon, `antigravity://` OAuth URI handler, and `chrome-sandbox` permissions (`04755`).
-- **`antigravity-profile-manager`** (`all`) — GNOME/Zenity GUI (`antigravity-profiles`) to create, launch, and delete isolated Antigravity profiles with custom badged icons and `.desktop` launchers.
+- **`antigravity-profile-manager`** (`all`) — GNOME/Zenity GUI (`antigravity-profiles`) to create, launch, and delete isolated Antigravity profiles (including a `bubblewrap` sandbox mode that hides your real `$HOME` and exposes only selected folders) with custom badged icons and `.desktop` launchers.
 
 ## Installation (Ubuntu / Debian)
 
