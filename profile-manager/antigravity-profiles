@@ -10,6 +10,22 @@ FALLBACK_ICON="$PROFILES_DIR/base.png"
 TITLE="Antigravity Profile Manager"
 
 mkdir -p "$PROFILES_DIR" "$APPS_DIR" "$ICONS_DIR"
+chmod 700 "$PROFILES_DIR"
+
+read_meta() {
+  local meta_file="$1"
+  NAME="" SLUG="" MODE="standard" COLOR="#2563EB" BADGE="" ICON=""
+  while IFS='=' read -r key val; do
+    case "$key" in
+      NAME)  NAME="$val" ;;
+      SLUG)  SLUG="$val" ;;
+      MODE)  MODE="$val" ;;
+      COLOR) COLOR="$val" ;;
+      BADGE) BADGE="$val" ;;
+      ICON)  ICON="$val" ;;
+    esac
+  done < "$meta_file"
+}
 
 get_base_icon() {
   if [[ -f "$BASE_ICON" ]]; then
@@ -131,7 +147,7 @@ create_profile() {
   local name badge_text isolation_label
   IFS='|' read -r name badge_text isolation_label <<< "$form_out"
 
-  name=$(echo "$name" | xargs)
+  name=$(printf '%s' "$name" | tr -d '\r\n\000-\037' | xargs)
   if [[ -z "$name" ]]; then
     zenity --error --title="$TITLE" --text="Profile name cannot be empty."
     return 0
@@ -149,8 +165,11 @@ create_profile() {
     return 0
   fi
 
+  # Restrict badge_text to alphanumeric/_/- to prevent ImageMagick @file expansion
+  badge_text=$(printf '%s' "$badge_text" | tr -cd 'A-Za-z0-9_-')
   if [[ -z "$badge_text" ]]; then
-    badge_text=$(echo "${name:0:2}" | tr '[:lower:]' '[:upper:]')
+    badge_text=$(printf '%s' "${name:0:2}" | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9')
+    [[ -z "$badge_text" ]] && badge_text="AG"
   else
     badge_text="${badge_text:0:3}"
   fi
@@ -175,6 +194,9 @@ create_profile() {
       color_choice=$(printf "#%02x%02x%02x" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
     fi
   fi
+  if [[ ! "$color_choice" =~ ^#[0-9a-fA-F]{6}$ ]]; then
+    color_choice="#2563EB"
+  fi
 
   local mode="standard"
   if [[ "$isolation_label" == Full* ]]; then
@@ -184,6 +206,7 @@ create_profile() {
   local profile_dir="$PROFILES_DIR/$slug"
   local icon_path="$ICONS_DIR/antigravity-profile-${slug}.png"
   mkdir -p "$profile_dir"
+  chmod 700 "$profile_dir"
 
   generate_badge_icon "$icon_path" "$color_choice" "$badge_text"
   write_desktop_file "$slug" "$name" "$mode" "$icon_path"
@@ -206,8 +229,7 @@ launch_profile() {
   local slug="$1"
   local meta="$PROFILES_DIR/$slug/profile.meta"
   [[ ! -f "$meta" ]] && return 1
-  # shellcheck disable=SC1090
-  source "$meta"
+  read_meta "$meta"
   local bin_path
   bin_path=$(get_antigravity_bin)
   if [[ -z "$bin_path" ]]; then
@@ -250,9 +272,7 @@ while true; do
   rows=()
   for meta in "$PROFILES_DIR"/*/profile.meta; do
     [[ -f "$meta" ]] || continue
-    unset NAME SLUG MODE COLOR BADGE
-    # shellcheck disable=SC1090
-    source "$meta"
+    read_meta "$meta"
     mode_txt="Standard (--user-data-dir)"
     [[ "${MODE:-standard}" == "full" ]] && mode_txt="Full (isolated HOME & D-Bus)"
     rows+=("FALSE" "$SLUG" "$NAME" "$BADGE ($COLOR)" "$mode_txt")
@@ -287,15 +307,16 @@ while true; do
   if [[ "$selected" == "New Profile" ]]; then
     create_profile
   elif [[ "$selected" == "Delete Profile" ]]; then
+    del_rows=()
+    for m in "$PROFILES_DIR"/*/profile.meta; do
+      [[ -f "$m" ]] || continue
+      read_meta "$m"
+      del_rows+=("$SLUG" "$NAME")
+    done
     del_slug=$(zenity --list --title="$TITLE — Delete Profile" \
       --text="Select a profile to delete:" \
       --column="ID" --column="Name" \
-      $(for m in "$PROFILES_DIR"/*/profile.meta; do
-          [[ -f "$m" ]] || continue
-          s=$(grep '^SLUG=' "$m" | cut -d= -f2-)
-          n=$(grep '^NAME=' "$m" | cut -d= -f2-)
-          echo "$s" "$n"
-        done) \
+      "${del_rows[@]}" \
       --hide-column=1 --print-column=1 --width=360 --height=280) || true
     [[ -n "${del_slug:-}" ]] && delete_profile "$del_slug"
   elif [[ "$rc" -eq 0 && -n "$selected" ]]; then

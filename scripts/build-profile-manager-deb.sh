@@ -2,7 +2,7 @@
 set -euo pipefail
 
 OUT_DIR="${1:-repo}"
-VERSION="1.0.0"
+VERSION="1.0.1"
 DEB_NAME="antigravity-profile-manager_${VERSION}_all.deb"
 
 WORKDIR=$(mktemp -d)
