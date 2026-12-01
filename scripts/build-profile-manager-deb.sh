@@ -13,10 +13,14 @@ mkdir -p \
   "$PKG/DEBIAN" \
   "$PKG/usr/bin" \
   "$PKG/usr/share/applications" \
+  "$PKG/usr/share/doc/antigravity-profile-manager" \
   "$PKG/usr/share/icons/hicolor/192x192/apps"
 
 cp profile-manager/antigravity-profiles "$PKG/usr/bin/antigravity-profiles"
 chmod 0755 "$PKG/usr/bin/antigravity-profiles"
+
+gzip -9nc profile-manager/changelog > "$PKG/usr/share/doc/antigravity-profile-manager/changelog.Debian.gz"
+chmod 0644 "$PKG/usr/share/doc/antigravity-profile-manager/changelog.Debian.gz"
 
 cp assets/antigravity.png "$PKG/usr/share/icons/hicolor/192x192/apps/antigravity-profile-manager.png"
 

@@ -1,0 +1,28 @@
+antigravity-profile-manager (1.1.1) unstable; urgency=medium
+
+  * Fix external http/https links in Flatpak Firefox by routing xdg-open
+    through the host org.freedesktop.portal.OpenURI portal.
+
+ -- lmolent <lmolent@users.noreply.github.com>  Tue, 01 Dec 2026 11:57:00 +0100
+
+antigravity-profile-manager (1.1.0) unstable; urgency=medium
+
+  * Add bubblewrap (bwrap) sandbox mode hiding real $HOME and exposing
+    only user-selected read-write or read-only folders.
+  * Add --launch <slug> CLI flag and Sandbox Folders management UI.
+
+ -- lmolent <lmolent@users.noreply.github.com>  Mon, 30 Nov 2026 23:34:00 +0100
+
+antigravity-profile-manager (1.0.1) unstable; urgency=medium
+
+  * Security hardening: replace sourced profile.meta with safe line parser,
+    sanitize ImageMagick badge text/color, fix array quoting, and enforce
+    0700 permissions on profile directories.
+
+ -- lmolent <lmolent@users.noreply.github.com>  Mon, 30 Nov 2026 22:38:00 +0100
+
+antigravity-profile-manager (1.0.0) unstable; urgency=low
+
+  * Initial release of GNOME/Zenity Antigravity Profile Manager.
+
+ -- lmolent <lmolent@users.noreply.github.com>  Mon, 30 Nov 2026 22:33:00 +0100

@@ -65,6 +65,7 @@ mkdir -p \
   "$PKG/opt/antigravity" \
   "$PKG/usr/bin" \
   "$PKG/usr/share/applications" \
+  "$PKG/usr/share/doc/antigravity" \
   "$PKG/usr/share/icons/hicolor/192x192/apps" \
   "$PKG/usr/share/pixmaps"
 
@@ -78,6 +79,17 @@ ln -s /opt/antigravity/antigravity "$PKG/usr/bin/antigravity"
 
 cp assets/antigravity.png "$PKG/usr/share/icons/hicolor/192x192/apps/antigravity.png"
 cp assets/antigravity.png "$PKG/usr/share/pixmaps/antigravity.png"
+
+cat > "$WORKDIR/changelog.Debian" <<EOF
+antigravity (${DEB_VERSION}) unstable; urgency=medium
+
+  * Automated package build from official upstream release ${SEMVER} (build ${BUILD_ID}).
+  * Upstream release notes: https://antigravity.google/docs/changelog
+
+ -- lmolent <lmolent@users.noreply.github.com>  $(date -R)
+EOF
+gzip -9nc "$WORKDIR/changelog.Debian" > "$PKG/usr/share/doc/antigravity/changelog.Debian.gz"
+chmod 0644 "$PKG/usr/share/doc/antigravity/changelog.Debian.gz"
 
 cat > "$PKG/usr/share/applications/antigravity.desktop" <<'EOF'
 [Desktop Entry]
