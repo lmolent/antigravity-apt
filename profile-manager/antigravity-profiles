@@ -280,6 +280,22 @@ EOF
     --width=480
 }
 
+create_xdg_open_wrapper() {
+  local profile_dir="$1"
+  mkdir -p "$profile_dir/bin"
+  cat > "$profile_dir/bin/xdg-open" <<'EOF'
+#!/usr/bin/env bash
+if [[ -n "${HOST_DBUS_ADDR:-}" && "${1:-}" =~ ^https?:// ]]; then
+  exec env DBUS_SESSION_BUS_ADDRESS="$HOST_DBUS_ADDR" gdbus call --session \
+    --dest org.freedesktop.portal.Desktop \
+    --object-path /org/freedesktop/portal/desktop \
+    --method org.freedesktop.portal.OpenURI.OpenURI "" "$1" "{}" >/dev/null 2>&1
+fi
+exec /usr/bin/xdg-open "$@"
+EOF
+  chmod 0755 "$profile_dir/bin/xdg-open"
+}
+
 launch_sandboxed() {
   local slug="$1"
   shift
@@ -290,6 +306,7 @@ launch_sandboxed() {
 
   mkdir -p "$profile_dir/home" "$profile_dir/user-data"
   chmod 700 "$profile_dir" "$profile_dir/home" "$profile_dir/user-data"
+  create_xdg_open_wrapper "$profile_dir"
 
   local bwrap_args=(
     --die-with-parent
@@ -306,6 +323,7 @@ launch_sandboxed() {
     --tmpfs /home
     --bind "$profile_dir/home" "$HOME"
     --bind "$profile_dir/user-data" "$profile_dir/user-data"
+    --ro-bind "$profile_dir/bin" "$profile_dir/bin"
   )
 
   # Handle usrmerge symlinks vs real directories
@@ -324,11 +342,14 @@ launch_sandboxed() {
     bwrap_args+=(--ro-bind "$bin_dir" "$bin_dir")
   fi
 
-  # Display sockets (Wayland / X11)
+  # Display sockets (Wayland / X11) and host D-Bus for OpenURI portal
   if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
     bwrap_args+=(--dir "$XDG_RUNTIME_DIR")
     if [[ -n "${WAYLAND_DISPLAY:-}" && -e "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
       bwrap_args+=(--bind "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY")
+    fi
+    if [[ -e "$XDG_RUNTIME_DIR/bus" ]]; then
+      bwrap_args+=(--bind "$XDG_RUNTIME_DIR/bus" "$XDG_RUNTIME_DIR/bus")
     fi
   fi
   if [[ -d /tmp/.X11-unix ]]; then
@@ -351,7 +372,8 @@ launch_sandboxed() {
     done < "$mounts_file"
   fi
 
-  nohup bwrap "${bwrap_args[@]}" \
+  nohup env HOST_DBUS_ADDR="${DBUS_SESSION_BUS_ADDRESS:-}" PATH="$profile_dir/bin:$PATH" \
+    bwrap "${bwrap_args[@]}" \
     dbus-run-session -- "$bin_path" \
       --user-data-dir="$profile_dir/user-data" \
       --password-store=basic \
@@ -382,7 +404,9 @@ launch_profile() {
     launch_sandboxed "$slug" "$bin_path" "$@"
   elif [[ "$MODE" == "full" ]]; then
     mkdir -p "$PROFILES_DIR/$slug/home" "$PROFILES_DIR/$slug/user-data"
-    nohup dbus-run-session -- env HOME="$PROFILES_DIR/$slug/home" "$bin_path" \
+    create_xdg_open_wrapper "$PROFILES_DIR/$slug"
+    nohup env HOST_DBUS_ADDR="${DBUS_SESSION_BUS_ADDRESS:-}" PATH="$PROFILES_DIR/$slug/bin:$PATH" \
+      dbus-run-session -- env HOME="$PROFILES_DIR/$slug/home" "$bin_path" \
       --user-data-dir="$PROFILES_DIR/$slug/user-data" \
       --password-store=basic \
       --class="$wm_class" "$@" >/dev/null 2>&1 &
