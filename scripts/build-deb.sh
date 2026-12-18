@@ -52,12 +52,23 @@ curl -fsSL "$DOWNLOAD_URL" -o "$WORKDIR/Antigravity.tar.gz"
 mkdir -p "$WORKDIR/extract"
 tar -xzf "$WORKDIR/Antigravity.tar.gz" -C "$WORKDIR/extract"
 
-# Locate directory containing the 'antigravity' binary
-APP_SRC=$(dirname "$(find "$WORKDIR/extract" -maxdepth 3 -type f -name "antigravity" | head -n1)")
-if [[ -z "$APP_SRC" || ! -f "$APP_SRC/antigravity" ]]; then
-  echo "ERROR: Could not locate 'antigravity' binary inside extracted archive." >&2
+# Locate directory containing the main binary.
+# Upstream renamed the binary from 'antigravity' to 'antigravity-app' in 2.42.0.
+APP_BIN=""
+for name in antigravity antigravity-app; do
+  found=$(find "$WORKDIR/extract" -maxdepth 3 -type f -name "$name" | head -n1)
+  if [[ -n "$found" ]]; then
+    APP_BIN="$found"
+    break
+  fi
+done
+if [[ -z "$APP_BIN" || ! -f "$APP_BIN" ]]; then
+  echo "ERROR: Could not locate 'antigravity'/'antigravity-app' binary inside extracted archive." >&2
   exit 1
 fi
+APP_SRC=$(dirname "$APP_BIN")
+APP_BIN_NAME=$(basename "$APP_BIN")
+echo "Found app binary: $APP_SRC/$APP_BIN_NAME"
 
 PKG="$WORKDIR/pkg"
 mkdir -p \
@@ -75,7 +86,7 @@ if [[ -f "$PKG/opt/antigravity/chrome-sandbox" ]]; then
   chmod 4755 "$PKG/opt/antigravity/chrome-sandbox"
 fi
 
-ln -s /opt/antigravity/antigravity "$PKG/usr/bin/antigravity"
+ln -s "/opt/antigravity/$APP_BIN_NAME" "$PKG/usr/bin/antigravity"
 
 cp assets/antigravity.png "$PKG/usr/share/icons/hicolor/192x192/apps/antigravity.png"
 cp assets/antigravity.png "$PKG/usr/share/pixmaps/antigravity.png"
